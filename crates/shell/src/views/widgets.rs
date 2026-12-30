@@ -596,6 +596,19 @@ fn draw_meter(ui: &mut Ui, mut r: Rect, left_txt: &str, right_txt: &str, ratio: 
     }
 }
 
+/// The local time at `at`. The two clocks are read a moment apart, so that only their distance in quarters of an hour counts.
+fn local(at: i64, now: i64, utc: i64) -> i64 {
+    at + (now - utc + 450).div_euclid(900) * 900
+}
+#[test]
+fn local_times_are_whole() {
+    let (at, utc) = (1_798_635_600, 1_798_633_860);
+    for zone in [7 * 3600, -5 * 3600, 5 * 3600 + 2700, 0] {
+        for late in [-3, -1, 0, 2] {
+            assert_eq!(local(at, utc + zone + late, utc), at + zone);
+        }
+    }
+}
 fn day_height(st: &State) -> f32 {
     if st.trading.red_ahead(utc(st)).next().is_some() {
         62.0
@@ -689,7 +702,7 @@ fn trading(ui: &mut Ui, mut a: Rect) {
     };
     let until = |at: i64| {
         let left = at - utc(st);
-        let clock = st.clock(minutes(st.now + left));
+        let clock = st.clock(minutes(local(at, st.now, utc(st))));
         if left > 0 {
             format!("{clock} · {} {}", label("in", "còn"), span(left))
         } else {
