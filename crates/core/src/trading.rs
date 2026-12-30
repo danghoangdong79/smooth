@@ -1,4 +1,5 @@
 //! Live trading account snapshot written by `smooth_trading_feed.py`.
+use crate::date::{Date, DAY};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -21,6 +22,56 @@ pub struct SymbolAdr {
     pub adr: f64,
     pub pct: f64,
     pub closed: bool,
+    /// How far the price is from where the day began.
+    pub net: Option<f64>,
+}
+
+/// The hours when the desks of a city work, from Monday to Friday.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Session {
+    Asia,
+    Europe,
+    America,
+}
+
+impl Session {
+    const ALL: [Session; 3] = [Session::Asia, Session::Europe, Session::America];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Session::Asia => label("Asia", "Á"),
+            Session::Europe => label("Europe", "Âu"),
+            Session::America => label("America", "Mỹ"),
+        }
+    }
+
+    /// When it opens on this day since 1970, in UTC: 9:00 in Tokyo, 8:00 in London and in New York.
+    fn opens(self, day: i64) -> Option<i64> {
+        let weekday = |day: i64| (day + 3).rem_euclid(7);
+        if weekday(day) >= 5 {
+            return None;
+        }
+        let y = Date::of(day * DAY).y;
+        // The Sunday on this day or the last one before it.
+        let sunday = |m, d| {
+            let day = Date { y, m, d }.days();
+            day - (weekday(day) + 1) % 7
+        };
+        let hour = match self {
+            Session::Asia => 0,
+            Session::Europe => 8 - (sunday(3, 31)..sunday(10, 31)).contains(&day) as i64,
+            Session::America => 13 - (sunday(3, 14)..sunday(11, 7)).contains(&day) as i64,
+        };
+        Some(day * DAY + hour * 3600)
+    }
+
+    /// Those that are open, and the next one to open with its time.
+    pub fn at(now_utc: i64) -> (Vec<Session>, Option<(Session, i64)>) {
+        let day = now_utc.div_euclid(DAY);
+        let all = || (day - 1..day + 5).flat_map(|d| Session::ALL.into_iter().filter_map(move |s| s.opens(d).map(|at| (s, at))));
+        let open = all().filter(|(_, at)| (*at..at + 9 * 3600).contains(&now_utc)).map(|(s, _)| s).collect();
+        (open, all().filter(|(_, at)| *at > now_utc).min_by_key(|(_, at)| *at))
+    }
 }
 
 /// An event of high impact on the dollar.
@@ -385,8 +436,8 @@ mod tests {
             date_vn: "2026-12-30".into(),
             updated_epoch: 1000,
             daily_loss_cap: 400.0,
-            xau_adr: SymbolAdr { range: 55.0, adr: 60.0, pct: 91.7, closed: false },
-            btc_adr: SymbolAdr { range: 1000.0, adr: 1600.0, pct: 62.5, closed: false },
+            xau_adr: SymbolAdr { range: 55.0, adr: 60.0, pct: 91.7, closed: false, net: None },
+            btc_adr: SymbolAdr { range: 1000.0, adr: 1600.0, pct: 62.5, closed: false, net: None },
             open_count: 1,
             missing_sl: true,
             ..Default::default()
@@ -420,7 +471,7 @@ mod tests {
         // Private mode hides USD figures on 100% cap alert.
         s.net_pnl = -410.0;
         s.losing_streak = 2;
-        s.btc_adr = SymbolAdr { range: 1500.0, adr: 1600.0, pct: 93.8, closed: false };
+        s.btc_adr = SymbolAdr { range: 1500.0, adr: 1600.0, pct: 93.8, closed: false, net: None };
         let many = tracker.check(&s, 1060, true);
         assert_eq!(many.len(), 1);
         assert!(!many[0].title.contains('$'));
@@ -437,6 +488,26 @@ mod tests {
         assert_eq!(next_day.len(), 1);
         assert!(!next_day[0].body.contains('$'));
         assert!(next_day[0].body.contains('%'));
+    }
+
+    #[test]
+    fn sessions_follow_the_clocks_of_their_cities() {
+        use Session::*;
+        let at = |y, m, d, h: i64, min: i64| Session::at(Date { y, m, d }.days() * DAY + h * 3600 + min * 60);
+        let utc = |y, m, d, h: i64| Date { y, m, d }.days() * DAY + h * 3600;
+        assert_eq!(at(2026, 12, 30, 12, 7), (vec![Europe], Some((America, utc(2026, 12, 30, 13)))));
+        assert_eq!(at(2026, 12, 30, 8, 30).0, [Asia, Europe]);
+        assert_eq!(at(2026, 12, 30, 13, 0).0, [Europe, America]);
+        assert_eq!(at(2026, 12, 30, 22, 30), (vec![], Some((Asia, utc(2026, 12, 31, 0)))));
+        // In summer London and New York are an hour earlier; for three weeks in March only New York is.
+        assert_eq!(at(2026, 7, 1, 6, 0).1, Some((Europe, utc(2026, 7, 1, 7))));
+        assert_eq!(at(2026, 7, 1, 12, 0).0, [Europe, America]);
+        assert_eq!(at(2026, 3, 16, 6, 0).1, Some((Europe, utc(2026, 3, 16, 8))));
+        assert_eq!(at(2026, 3, 16, 12, 0).0, [Europe, America]);
+        assert_eq!(at(2026, 11, 2, 12, 30).0, [Europe]);
+        // The weekend.
+        assert_eq!(at(2027, 1, 2, 10, 0), (vec![], Some((Asia, utc(2027, 1, 4, 0)))));
+        assert_eq!(at(2027, 1, 1, 21, 0), (vec![America], Some((Asia, utc(2027, 1, 4, 0)))));
     }
 
     #[test]

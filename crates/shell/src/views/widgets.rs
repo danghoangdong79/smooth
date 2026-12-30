@@ -43,22 +43,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Trading => (
                 340.0,
-                (PAD * 2.0
-                    + 30.0
-                    + 80.0
-                    + 10.0
-                    + if st.trading.red_ahead(utc(st)).next().is_some() { 48.0 } else { 0.0 }
-                    + 58.0
-                    + 10.0
-                    + 84.0
-                    + 10.0
-                    + 84.0
-                    + 12.0
-                    + 24.0
-                    + st.trading.positions.len().clamp(1, 6) as f32 * 30.0
-                    + 10.0
-                    + 34.0)
-                    .min(max),
+                (PAD * 2.0 + 30.0 + 80.0 + 10.0 + day_height(st) + 10.0 + 58.0 + 10.0 + 84.0 + 10.0 + 84.0 + 12.0 + 24.0 + st.trading.positions.len().clamp(1, 6) as f32 * 30.0 + 10.0 + 34.0).min(max),
             ),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
@@ -611,8 +596,15 @@ fn draw_meter(ui: &mut Ui, mut r: Rect, left_txt: &str, right_txt: &str, ratio: 
     }
 }
 
+fn day_height(st: &State) -> f32 {
+    if st.trading.red_ahead(utc(st)).next().is_some() {
+        62.0
+    } else {
+        38.0
+    }
+}
 fn trading(ui: &mut Ui, mut a: Rect) {
-    use smooth_core::trading::{fmt_commas, fmt_pct_signed, fmt_usd_compact, fmt_usd_exact, label};
+    use smooth_core::trading::{fmt_commas, fmt_pct_signed, fmt_usd_compact, fmt_usd_exact, label, Session};
     let (st, c) = (ui.st, ui.c);
     let t = &st.trading;
     let stale = t.is_stale(utc(st));
@@ -682,21 +674,36 @@ fn trading(ui: &mut Ui, mut a: Rect) {
     let pts = t.sparkline(60);
     ui.p.chart(cr, &pts, 2.0, spark_col, true);
 
-    // The next red news of the dollar, when there is one within a day.
-    if let Some(n) = t.red_ahead(utc(st)).next() {
-        let card = a.cut_top(38.0);
-        a.cut_top(10.0);
-        ui.card(card);
-        let mut r = card.inset(14.0, 0.0);
-        let left = n.at - utc(st);
-        let col = if left <= 3600 { c.warn } else { c.dim };
-        ui.p.circle(r.x + 3.0, r.cy(), 4.0, col);
+    // Which desks are at work, and the next red news of the dollar when there is one within a day.
+    let mut card = a.cut_top(day_height(st));
+    a.cut_top(10.0);
+    ui.card(card);
+    card = card.inset(14.0, 7.0);
+    let mut row = |ui: &mut Ui, dot, what: &str, when: &str, near: bool| {
+        let mut r = card.cut_top(24.0);
+        ui.p.circle(r.x + 3.0, r.cy(), 4.0, dot);
         r.cut_left(14.0);
-        let at = st.clock(minutes(st.now + left));
-        let when = if left > 0 { format!("{at} · {} {}", label("in", "còn"), smooth_core::i18n::span(left)) } else { at };
-        let w = ui.p.measure(&when, 12.5, 600) + 6.0;
-        ui.right(&when, r.cut_right(w), 12.5, 600, if left <= 3600 { c.warn } else { c.text });
-        ui.text(&n.title, r, 12.5, 600, c.text);
+        let w = ui.p.measure(when, 12.5, 600) + 6.0;
+        ui.right(when, r.cut_right(w), 12.5, 600, if near { c.warn } else { c.dim });
+        ui.text(what, r, 12.5, 600, c.text);
+    };
+    let until = |at: i64| {
+        let left = at - utc(st);
+        let clock = st.clock(minutes(st.now + left));
+        if left > 0 {
+            format!("{clock} · {} {}", label("in", "còn"), span(left))
+        } else {
+            clock
+        }
+    };
+    let (open, next) = Session::at(utc(st));
+    let names = open.iter().map(|s| s.name()).collect::<Vec<_>>().join(" + ");
+    let names = if open.is_empty() { label("Between sessions", "Nghỉ giữa phiên").to_string() } else { format!("{} {names}", label("Session:", "Phiên")) };
+    let next = next.map_or(String::new(), |(s, at)| format!("{} {}", s.name(), until(at)));
+    row(ui, if open.is_empty() { c.faint } else { c.accent }, &names, &next, false);
+    if let Some(n) = t.red_ahead(utc(st)).next() {
+        let near = n.at - utc(st) <= 3600;
+        row(ui, if near { c.warn } else { c.bad }, &n.title, &until(n.at), near);
     }
 
     // 2. Two-column PnL cards matching Network cards.
@@ -737,27 +744,25 @@ fn trading(ui: &mut Ui, mut a: Rect) {
     };
     draw_meter(ui, rq.cut_top(30.0), &sl_lbl, &sl_right, sl_ratio, sl_col);
 
-    // 4. Daily ADR Range card.
+    // 4. How far the day has gone: from where it began, and from low to high beside the last five days. More than half of
+    // the days that reach 80% go on for another quarter, so that no share of it is a warning.
     let adr_card = a.cut_top(84.0);
     a.cut_top(12.0);
     ui.card(adr_card);
     let mut aq = adr_card.inset(14.0, 10.0);
-    let (xau_lbl, xau_pct) = if t.xau_adr.closed {
-        (label("Gold · Closed", "Vàng · Đóng cửa").to_string(), 0.0_f32)
-    } else {
-        let lbl = format!("{} · {} / {}", label("Gold", "Vàng"), fmt_commas(t.xau_adr.range.round().max(0.0) as u64), fmt_commas(t.xau_adr.adr.round().max(0.0) as u64));
-        (lbl, ((t.xau_adr.pct / 100.0) as f32).clamp(0.0, 1.0))
-    };
-    draw_meter(ui, aq.cut_top(30.0), &xau_lbl, &percent(xau_pct), xau_pct, load_color(&c, xau_pct));
-    aq.cut_top(4.0);
-    let (btc_lbl, btc_pct, btc_col) = if stale {
-        (label("BTC · Offline", "BTC · Mất tín hiệu").to_string(), 1.0_f32, c.bad)
-    } else {
-        let lbl = format!("BTC · {} / {}", fmt_commas(t.btc_adr.range.round().max(0.0) as u64), fmt_commas(t.btc_adr.adr.round().max(0.0) as u64));
-        let p = ((t.btc_adr.pct / 100.0) as f32).clamp(0.0, 1.0);
-        (lbl, p, load_color(&c, p))
-    };
-    draw_meter(ui, aq.cut_top(30.0), &btc_lbl, &percent(btc_pct), btc_pct, btc_col);
+    for (name, s) in [(label("Gold", "Vàng"), &t.xau_adr), ("BTC", &t.btc_adr)] {
+        let (words, share) = if stale {
+            (format!("{name} · {}", label("Offline", "Mất tín hiệu")), None)
+        } else if s.closed {
+            (format!("{name} · {}", label("Closed", "Đóng cửa")), None)
+        } else {
+            let whole = |v: f64| fmt_commas(v.abs().round() as u64);
+            let net = s.net.map_or(String::new(), |n| format!(" {}{}", if n < 0.0 { "-" } else { "+" }, whole(n)));
+            (format!("{name}{net} · {} {} / {}", label("range", "cao–thấp"), whole(s.range), whole(s.adr)), Some((s.pct / 100.0).max(0.0) as f32))
+        };
+        draw_meter(ui, aq.cut_top(30.0), &words, &share.map_or("—".into(), percent), share.unwrap_or(0.0), c.accent);
+        aq.cut_top(4.0);
+    }
 
     // 5. Open positions (up to 6 rows with subtle hairlines; clicking focuses MT5).
     ui.text(label("Open positions", "Lệnh đang mở"), a.cut_top(24.0), 12.5, 600, c.dim);

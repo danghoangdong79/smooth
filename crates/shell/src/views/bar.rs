@@ -229,14 +229,17 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             } else if st.trading_private {
                 format!("Trading · {} ({}) · {} {}", fmt_pct_signed(t.floating, t.balance, 1), t.open_count, tr("Today"), fmt_pct_signed(t.net_pnl, t.balance, 1))
             } else {
+                let (open, _) = smooth_core::trading::Session::at(utc(st));
+                let open = open.iter().map(|s| s.name()).collect::<Vec<_>>().join(" + ");
                 format!(
-                    "Eq {} · Bal {} · {} ({}) · {} {}",
+                    "Eq {} · Bal {} · {} ({}) · {} {}{}",
                     fmt_usd_exact(t.equity, false),
                     fmt_usd_exact(t.balance, false),
                     fmt_usd_exact(t.floating, true),
                     t.open_count,
                     tr("Today"),
-                    fmt_usd_exact(t.net_pnl, true)
+                    fmt_usd_exact(t.net_pnl, true),
+                    if open.is_empty() { String::new() } else { format!(" · {} {open}", label("Session:", "Phiên")) }
                 )
             }
         }

@@ -1234,8 +1234,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         open_risk_usd: 450.0,
         locked_profit_usd: 0.0,
         missing_sl: false,
-        xau_adr: smooth_core::trading::SymbolAdr { range: 42.4, adr: 57.1, pct: 74.3, closed: false },
-        btc_adr: smooth_core::trading::SymbolAdr { range: 1305.5, adr: 1599.5, pct: 81.6, closed: false },
+        xau_adr: smooth_core::trading::SymbolAdr { range: 42.4, adr: 57.1, pct: 74.3, closed: false, net: Some(-12.0) },
+        btc_adr: smooth_core::trading::SymbolAdr { range: 1305.5, adr: 1599.5, pct: 81.6, closed: false, net: Some(655.0) },
         positions: vec![
             smooth_core::trading::TradingPosition { symbol: "XAUUSD".into(), side: "SELL".into(), volume: 0.05, sl: 3600.0, profit: 70.0, ..Default::default() },
             smooth_core::trading::TradingPosition { symbol: "BTCUSD".into(), side: "SELL".into(), volume: 0.20, sl: 50000.0, profit: -6.0, ..Default::default() },
