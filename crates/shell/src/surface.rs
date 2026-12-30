@@ -3,7 +3,7 @@
 use crate::state::{Act, Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
-use smooth_compose::glass::{fade, go, scale, zoom};
+use smooth_compose::glass::{fade, go, put, scale, zoom};
 use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
 use smooth_compose::play;
 use smooth_compose::reading::reads_rtl;
@@ -880,6 +880,16 @@ impl Page {
             let (offset, from) = if edge.upright() { (h!("Offset.X"), x) } else { (h!("Offset.Y"), y) };
             go(&p.visual, offset, on.map(|_| from), 0.0, on, after)?;
             scale(&p.visual, on.map(|_| 0.3), 1.0, on, after)?;
+        }
+        Ok(())
+    }
+    /// The pictures that came out stand where they belong, see `Glass::settle`. Not the one that hangs on the pointer.
+    pub fn settle(&self, edge: Edge) -> Result<()> {
+        let offset = if edge.upright() { h!("Offset.X") } else { h!("Offset.Y") };
+        for l in self.sprites.values().filter(|l| l.sprite.magnify && self.held.as_ref() != Some(&l.sprite.key)) {
+            let Some((_, p)) = &l.pic else { continue };
+            put(&p.visual, offset, 0.0)?;
+            scale(&p.visual, None, 1.0, None, Duration::ZERO)?;
         }
         Ok(())
     }

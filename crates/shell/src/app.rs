@@ -134,6 +134,8 @@ pub enum Tick {
     /// The sliders for the place and the size of the bar are at rest.
     Settled,
     Display,
+    /// Put everything in place some time after the start.
+    Settle(u8),
     Trim,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
@@ -603,6 +605,10 @@ impl App {
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Trading, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
+        }
+        // Right after signing in the screen may not be on yet, and what comes out then can get stuck.
+        for (i, secs) in [4, 12, 40].into_iter().enumerate() {
+            a.at(Tick::Settle(i as u8), now + Duration::from_secs(secs));
         }
         a.look_at_keyboard();
         a.look_for_drives();
@@ -1150,6 +1156,7 @@ impl App {
                 self.look_around();
             }
             Tick::Display => self.rebuild(),
+            Tick::Settle(_) => self.screens.iter().for_each(|s| s.settle()),
             // Not while Explorer still has a screen to go.
             Tick::Rooms if !taskbar::calm(Duration::from_millis(100)) => self.after(Tick::Rooms, 100),
             Tick::Rooms => self.rooms.follow(),

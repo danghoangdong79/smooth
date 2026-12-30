@@ -956,6 +956,12 @@ impl Overlay {
     }
     /// After the screen was off: nothing may be left halfway.
     pub fn settle(&self) {
+        for (_, c) in &self.carriers {
+            let _ = c.settle();
+        }
+        for (_, s) in &self.bar {
+            let _ = s.page.settle(self.edge);
+        }
         for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten()) {
             let _ = s.glass.settle();
         }

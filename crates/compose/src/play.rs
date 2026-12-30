@@ -1,6 +1,6 @@
 //! What makes the bar feel alive: coming out from under the pointer, icons that give way and hop,
 //! light spreading from a click. All of it runs in the compositor. Sizes are physical pixels.
-use crate::glass::{fade, fade_late, go, go_at, scale, single, span, ui_color, Glass};
+use crate::glass::{fade, fade_late, go, go_at, put, scale, single, span, ui_color, Glass};
 use crate::{Bitmap, Gfx, Painter};
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -20,12 +20,17 @@ pub struct Away {
     pub scale: f32,
 }
 
+/// Longer than any spring takes to come to rest.
+const ARRIVAL: Duration = Duration::from_secs(2);
+
 /// Takes a piece of glass over the edge of the screen and back. What the glass does by itself
 /// happens inside, so neither has to know about the other.
 pub struct Carrier {
     pub visual: ContainerVisual,
     /// From when on nothing of it can be seen.
     gone: Cell<Option<Instant>>,
+    /// From when on it has surely arrived.
+    there: Cell<Option<Instant>>,
 }
 
 impl Carrier {
@@ -33,7 +38,7 @@ impl Carrier {
         let visual = gfx.compositor.CreateContainerVisual()?;
         visual.Children()?.InsertAtTop(&glass.root)?;
         glass.rest(&visual.cast()?)?;
-        Ok(Carrier { visual, gone: Cell::new(None) })
+        Ok(Carrier { visual, gone: Cell::new(None), there: Cell::new(None) })
     }
     /// Out of sight, at once.
     pub fn stow(&self) -> Result<()> {
@@ -45,10 +50,18 @@ impl Carrier {
         let hidden = self.gone.take().is_some_and(|t| Instant::now() >= t);
         let start = |v| hidden.then_some(v);
         let after = if hidden { after } else { Duration::ZERO };
+        self.there.set(Some(Instant::now() + after + time + ARRIVAL));
         go(&self.visual, h!("Offset.X"), start(from.x), 0.0, on, after)?;
         go(&self.visual, h!("Offset.Y"), start(from.y), 0.0, on, after)?;
         scale(&self.visual, start(from.scale), 1.0, on, after)?;
         fade(&self.visual, start(0.0), 1.0, time, after)
+    }
+    /// Put it where it belongs once more if it should be there by now, see `Glass::settle`.
+    pub fn settle(&self) -> Result<()> {
+        if self.gone.get().is_some() || self.there.get().is_none_or(|t| Instant::now() < t) {
+            return Ok(());
+        }
+        [(h!("Offset.X"), 0.0), (h!("Offset.Y"), 0.0), (h!("Scale.X"), 1.0), (h!("Scale.Y"), 1.0), (h!("Opacity"), 1.0)].into_iter().try_for_each(|(name, v)| put(&self.visual, name, v))
     }
     /// Go there and disappear. `run_up`: see `Motion`.
     pub fn leave(&self, to: Away, on: Option<Spring>, after: Duration, time: Duration, run_up: Option<f32>) -> Result<()> {
