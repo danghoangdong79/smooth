@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [contrast] [12h] [many] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [open=home] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light] [contrast] [12h] [many] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [open=home] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb] [feed=folder]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene. `open`: what is to
 /// be open beside the whole bar, or what its pill tells.
 pub fn run(args: &[String]) -> Result<()> {
@@ -75,6 +75,15 @@ pub fn run(args: &[String]) -> Result<()> {
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "menu-fonts" {
             st.fonts = gfx.shared.families();
+        }
+        // What a feed has written, at the time it is now: `dahodo-trading.json` and `todos.json` in this folder.
+        if let Some(dir) = val("feed").map(std::path::PathBuf::from) {
+            quiet(&mut st);
+            let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
+            st.trading = smooth_core::trading::TradingSnapshot::parse(&read("dahodo-trading.json")).unwrap_or_default();
+            st.todos = serde_json::from_str(&read("todos.json")).unwrap_or_default();
+            st.now = os::util::local_now();
+            st.day = st.today();
         }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -144,6 +153,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        // Red news is near, and what is at risk is within bounds or beyond them.
+        "bar-trading-news" | "bar-trading-calm" => {
+            if name == "bar-trading-calm" {
+                st.trading.open_risk_usd = 120.0;
+                st.trading.red.clear();
+            } else {
+                st.trading.red = vec![smooth_core::trading::RedNews { title: "FOMC Meeting Minutes".into(), at: os::util::now() + 1500 }];
+            }
+            return Some(vec![]);
+        }
         "bar-trading-private" => {
             st.trading_private = true;
             return Some(vec![]);
@@ -1202,27 +1221,28 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         source: "mt5".into(),
         date_vn: "2026-12-30".into(),
         updated_epoch: utc,
-        balance: 470.39,
-        equity: 535.07,
-        floating: 64.68,
-        net_pnl: -104.19,
+        balance: 1000.0,
+        equity: 1060.0,
+        floating: 60.0,
+        net_pnl: -100.0,
         trades: 2,
         wins: 1,
         losses: 1,
         losing_streak: 1,
         daily_loss_cap: 400.0,
         open_count: 3,
-        open_risk_usd: 496.54,
+        open_risk_usd: 450.0,
         locked_profit_usd: 0.0,
         missing_sl: false,
         xau_adr: smooth_core::trading::SymbolAdr { range: 42.4, adr: 57.1, pct: 74.3, closed: false },
         btc_adr: smooth_core::trading::SymbolAdr { range: 1305.5, adr: 1599.5, pct: 81.6, closed: false },
         positions: vec![
-            smooth_core::trading::TradingPosition { symbol: "XAUUSD".into(), side: "SELL".into(), volume: 0.05, sl: 3589.32, profit: 73.53, ..Default::default() },
-            smooth_core::trading::TradingPosition { symbol: "BTCUSD".into(), side: "SELL".into(), volume: 0.20, sl: 49289.26, profit: -5.40, ..Default::default() },
-            smooth_core::trading::TradingPosition { symbol: "XAUUSD".into(), side: "SELL".into(), volume: 0.10, sl: 3580.92, profit: -3.45, ..Default::default() },
+            smooth_core::trading::TradingPosition { symbol: "XAUUSD".into(), side: "SELL".into(), volume: 0.05, sl: 3600.0, profit: 70.0, ..Default::default() },
+            smooth_core::trading::TradingPosition { symbol: "BTCUSD".into(), side: "SELL".into(), volume: 0.20, sl: 50000.0, profit: -6.0, ..Default::default() },
+            smooth_core::trading::TradingPosition { symbol: "XAUUSD".into(), side: "SELL".into(), volume: 0.10, sl: 3590.0, profit: -4.0, ..Default::default() },
         ],
-        history: (0..40).map(|i| 470.0 + i as f64 * 1.4 + ((i as f64 * 0.45).sin() * 14.0)).collect(),
+        history: (0..40).map(|i| 1000.0 + i as f64 * 1.4 + ((i as f64 * 0.45).sin() * 14.0)).collect(),
+        ..Default::default()
     };
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {

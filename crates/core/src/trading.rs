@@ -23,6 +23,14 @@ pub struct SymbolAdr {
     pub closed: bool,
 }
 
+/// An event of high impact on the dollar.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RedNews {
+    pub title: String,
+    pub at: i64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TradingSnapshot {
@@ -46,6 +54,7 @@ pub struct TradingSnapshot {
     pub btc_adr: SymbolAdr,
     pub positions: Vec<TradingPosition>,
     pub history: Vec<f64>,
+    pub red: Vec<RedNews>,
 }
 
 impl TradingSnapshot {
@@ -101,6 +110,17 @@ impl TradingSnapshot {
         let loss = (-effective).max(0.0);
         let ratio = (loss / cap).clamp(0.0, 1.0) as f32;
         (loss, ratio)
+    }
+
+    /// With every stop loss hit the day ends beyond the daily cap, or the balance is gone.
+    pub fn risk_over(&self) -> bool {
+        let cap = if self.daily_loss_cap > 0.0 { self.daily_loss_cap } else { 400.0 };
+        self.open_risk_usd > 0.0 && (self.open_risk_usd - self.net_pnl.min(0.0) > cap || self.open_risk_usd >= self.balance)
+    }
+
+    /// What comes within a day. It stays for five minutes after its time.
+    pub fn red_ahead(&self, now_utc: i64) -> impl Iterator<Item = &RedNews> {
+        self.red.iter().filter(move |r| (now_utc - 300..=now_utc + 86_400).contains(&r.at))
     }
 
     pub fn change_value(&self) -> f64 {
@@ -246,15 +266,6 @@ impl TradingAlertTracker {
             } else if dd_ratio >= 0.80 {
                 self.fired.insert("dd_80");
             }
-            if snap.losing_streak >= 2 {
-                self.fired.insert("streak_2");
-            }
-            if !snap.xau_adr.closed && snap.xau_adr.adr > 0.0 && snap.xau_adr.pct >= 90.0 {
-                self.fired.insert("xau_adr_90");
-            }
-            if snap.btc_adr.adr > 0.0 && snap.btc_adr.pct >= 90.0 {
-                self.fired.insert("btc_adr_90");
-            }
             if snap.open_count > 0 && snap.missing_sl {
                 self.missing_sl_since = Some(now_utc);
             }
@@ -285,36 +296,6 @@ impl TradingAlertTracker {
             alerts.push(TradingAlert { title: label("Daily cap warning", "Cảnh báo chốt ngày").into(), body });
         }
 
-        if snap.losing_streak >= 2 && self.fired.insert("streak_2") {
-            alerts.push(TradingAlert {
-                title: label("2 losses in a row", "Thua 2 lệnh liên tiếp").into(), body: label("Stop trading today (Law 4)", "Nghỉ giao dịch hôm nay (Luật 4)").into()
-            });
-        }
-
-        if !snap.xau_adr.closed && snap.xau_adr.adr > 0.0 && snap.xau_adr.pct >= 90.0 && self.fired.insert("xau_adr_90") {
-            alerts.push(TradingAlert {
-                title: format!("{} {}% ADR", label("Gold", "Vàng vượt"), snap.xau_adr.pct.round() as u32),
-                body: format!(
-                    "{} / {} · {}",
-                    fmt_commas(snap.xau_adr.range.round().max(0.0) as u64),
-                    fmt_commas(snap.xau_adr.adr.round().max(0.0) as u64),
-                    label("Daily range exhausted", "Hết biên độ ngày, tránh đuổi")
-                ),
-            });
-        }
-
-        if snap.btc_adr.adr > 0.0 && snap.btc_adr.pct >= 90.0 && self.fired.insert("btc_adr_90") {
-            alerts.push(TradingAlert {
-                title: format!("BTC {}% ADR", snap.btc_adr.pct.round() as u32),
-                body: format!(
-                    "{} / {} · {}",
-                    fmt_commas(snap.btc_adr.range.round().max(0.0) as u64),
-                    fmt_commas(snap.btc_adr.adr.round().max(0.0) as u64),
-                    label("Daily range exhausted", "Hết biên độ ngày, tránh đuổi")
-                ),
-            });
-        }
-
         alerts
     }
 }
@@ -325,7 +306,7 @@ mod tests {
 
     #[test]
     fn parses_live_payload_and_bom() {
-        let json = "\u{feff}{\"source\":\"mt5\",\"updated_epoch\":1000,\"balance\":470.39,\"equity\":535.07,\"floating\":64.68,\"net_pnl\":-104.19,\"open_count\":1,\"xau_adr\":{\"range\":42.4,\"adr\":57.1,\"pct\":74.3,\"closed\":false},\"btc_adr\":{\"range\":1305.5,\"adr\":1599.5,\"pct\":81.6,\"closed\":false},\"positions\":[{\"symbol\":\"XAUUSD\",\"side\":\"SELL\",\"volume\":0.05,\"sl\":3589.3,\"profit\":73.53}],\"history\":[500.0,535.07]}";
+        let json = "\u{feff}{\"source\":\"mt5\",\"updated_epoch\":1000,\"balance\":1000.0,\"equity\":1060.0,\"floating\":60.0,\"net_pnl\":-100.0,\"open_count\":1,\"xau_adr\":{\"range\":42.4,\"adr\":57.1,\"pct\":74.3,\"closed\":false},\"btc_adr\":{\"range\":1305.5,\"adr\":1599.5,\"pct\":81.6,\"closed\":false},\"positions\":[{\"symbol\":\"XAUUSD\",\"side\":\"SELL\",\"volume\":0.05,\"sl\":3600.0,\"profit\":60.0}],\"history\":[1000.0,1060.0]}";
         let snap = TradingSnapshot::parse(json).unwrap();
         assert_eq!(snap.source, "mt5");
         assert_eq!(snap.open_count, 1);
@@ -380,7 +361,7 @@ mod tests {
         assert_eq!(fmt_usd_signed(0.2), "$0");
         assert_eq!(fmt_usd_exact(531.01, false), "$531.01");
         assert_eq!(fmt_usd_exact(1260.62, true), "+$1,260.62");
-        assert_eq!(fmt_usd_exact(-104.19, true), "-$104.19");
+        assert_eq!(fmt_usd_exact(-123.45, true), "-$123.45");
         assert_eq!(fmt_usd_exact(-0.001, true), "$0.00");
     }
 
@@ -428,7 +409,7 @@ mod tests {
         assert!(tracker.check(&s, 1030, false).is_empty());
         assert_eq!(tracker.check(&s, 1040, false).len(), 1);
 
-        // Daily cap 80% -> 100%, streak >= 2, BTC ADR >= 90% fire once each.
+        // Daily cap 80% -> 100% fire once each. Streaks and the daily range are told on Telegram.
         s.missing_sl = false;
         s.net_pnl = -330.0;
         let a80 = tracker.check(&s, 1050, false);
@@ -441,10 +422,9 @@ mod tests {
         s.losing_streak = 2;
         s.btc_adr = SymbolAdr { range: 1500.0, adr: 1600.0, pct: 93.8, closed: false };
         let many = tracker.check(&s, 1060, true);
-        assert_eq!(many.len(), 3);
+        assert_eq!(many.len(), 1);
         assert!(!many[0].title.contains('$'));
         assert!(!many[0].body.contains('$'));
-        assert!(many[2].title.contains("BTC"));
         assert!(tracker.check(&s, 1065, true).is_empty());
 
         // Private mode also masks 80% warning on a new day.
@@ -460,15 +440,36 @@ mod tests {
     }
 
     #[test]
+    fn risk_is_over_beyond_the_cap_or_the_balance() {
+        let s = |risk, net, balance| TradingSnapshot { open_risk_usd: risk, net_pnl: net, balance, daily_loss_cap: 400.0, ..Default::default() }.risk_over();
+        assert!(s(450.0, 0.0, 5000.0));
+        assert!(s(350.0, -100.0, 5000.0), "with what is lost already");
+        assert!(!s(350.0, 200.0, 5000.0), "a gain does not raise the cap");
+        assert!(s(120.0, 0.0, 100.0));
+        assert!(!s(0.0, -500.0, 0.0), "nothing is open");
+    }
+
+    #[test]
+    fn red_news_leaves_after_its_time() {
+        let at = |at| RedNews { title: "FOMC".into(), at };
+        let s = TradingSnapshot { red: vec![at(1000), at(90_000), at(200_000)], ..Default::default() };
+        let seen = |now| s.red_ahead(now).map(|r| r.at).collect::<Vec<_>>();
+        assert_eq!(seen(900), [1000]);
+        assert_eq!(seen(1300), [1000]);
+        assert!(seen(1301).is_empty(), "the next one is more than a day away");
+        assert_eq!(seen(89_000), [90_000]);
+    }
+
+    #[test]
     fn daily_drawdown_counts_negative_floating_only() {
-        let mut s = TradingSnapshot { net_pnl: -104.19, floating: 64.68, daily_loss_cap: 0.0, ..Default::default() };
+        let mut s = TradingSnapshot { net_pnl: -100.0, floating: 60.0, daily_loss_cap: 0.0, ..Default::default() };
         let (loss, ratio) = s.daily_drawdown();
-        assert!((loss - 104.19).abs() < 1e-6);
-        assert!((ratio - (104.19 / 400.0) as f32).abs() < 1e-5);
+        assert!((loss - 100.0).abs() < 1e-6);
+        assert!((ratio - (100.0 / 400.0) as f32).abs() < 1e-5);
         s.floating = -50.0;
         let (loss2, ratio2) = s.daily_drawdown();
-        assert!((loss2 - 154.19).abs() < 1e-6);
-        assert!((ratio2 - (154.19 / 400.0) as f32).abs() < 1e-5);
+        assert!((loss2 - 150.0).abs() < 1e-6);
+        assert!((ratio2 - (150.0 / 400.0) as f32).abs() < 1e-5);
         s.net_pnl = 50.0;
         s.floating = 10.0;
         assert_eq!(s.daily_drawdown(), (0.0, 0.0));

@@ -853,7 +853,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         Island::Trading => {
-            use smooth_core::trading::{fmt_pct_signed, fmt_usd_compact, fmt_usd_signed, width_mask};
+            use smooth_core::trading::{fmt_pct_signed, fmt_usd_compact, fmt_usd_signed, label, width_mask};
             let t = &st.trading;
             let dollar_icon = |f: &mut Flow, col: Color| {
                 f.add(13.0, |ui, r| ui.center("$", rect(r.x, r.y - 0.5, r.w, r.h), 15.0, 600, col));
@@ -904,7 +904,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         f.sized(&eq, &eq_mask, 13.0, 600, if stale { c.dim } else { c.text });
                     }
                 } else {
-                    dollar_icon(f, icon_col);
+                    // Minutes to the next red news stand where the sign is, so that nothing beside the island moves.
+                    let red = t.red_ahead(utc(st)).next().map(|n| n.at - utc(st)).filter(|left| !stale && *left <= 3600);
+                    if let Some(left) = red {
+                        let news = if left > 0 { format!("{}{}", (left + 59) / 60, label("m", "p")) } else { label("News", "Tin").to_string() };
+                        f.sized(&news, &width_mask(&news), 12.5, 600, c.warn);
+                    } else {
+                        dollar_icon(f, icon_col);
+                    }
                     f.gap(6.0);
                     f.sized(&eq, &eq_mask, 13.0, 600, if stale { c.dim } else { c.text });
                     f.gap(6.0);
@@ -917,10 +924,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     };
                     f.sized(&chg, &width_mask(&chg), 12.5, 600, col);
                     f.gap(8.0);
-                    let pts = t.sparkline(30);
-                    f.add(36.0, |ui, r| {
-                        ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &pts, 1.6, col, true);
-                    });
+                    if !stale && t.risk_over() {
+                        // What all stop losses together would cost: more to the point than the line now.
+                        let sl = if priv_mode { fmt_pct_signed(-t.open_risk_usd, t.balance, 0) } else { fmt_usd_compact(-t.open_risk_usd) };
+                        let sl = format!("SL {sl}");
+                        f.sized(&sl, &width_mask(&sl), 12.5, 600, c.bad);
+                    } else {
+                        let pts = t.sparkline(30);
+                        f.add(36.0, |ui, r| {
+                            ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &pts, 1.6, col, true);
+                        });
+                    }
                 }
             }
         }

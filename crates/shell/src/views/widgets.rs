@@ -3,7 +3,7 @@ use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Count, Island, Showing, Units};
-use smooth_core::date::{Date, DAY};
+use smooth_core::date::{minutes, Date, DAY};
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
@@ -41,7 +41,25 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
-            Island::Trading => (340.0, (PAD * 2.0 + 30.0 + 80.0 + 10.0 + 58.0 + 10.0 + 84.0 + 10.0 + 84.0 + 12.0 + 24.0 + st.trading.positions.len().clamp(1, 6) as f32 * 30.0 + 10.0 + 34.0).min(max)),
+            Island::Trading => (
+                340.0,
+                (PAD * 2.0
+                    + 30.0
+                    + 80.0
+                    + 10.0
+                    + if st.trading.red_ahead(utc(st)).next().is_some() { 48.0 } else { 0.0 }
+                    + 58.0
+                    + 10.0
+                    + 84.0
+                    + 10.0
+                    + 84.0
+                    + 12.0
+                    + 24.0
+                    + st.trading.positions.len().clamp(1, 6) as f32 * 30.0
+                    + 10.0
+                    + 34.0)
+                    .min(max),
+            ),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
@@ -664,6 +682,23 @@ fn trading(ui: &mut Ui, mut a: Rect) {
     let pts = t.sparkline(60);
     ui.p.chart(cr, &pts, 2.0, spark_col, true);
 
+    // The next red news of the dollar, when there is one within a day.
+    if let Some(n) = t.red_ahead(utc(st)).next() {
+        let card = a.cut_top(38.0);
+        a.cut_top(10.0);
+        ui.card(card);
+        let mut r = card.inset(14.0, 0.0);
+        let left = n.at - utc(st);
+        let col = if left <= 3600 { c.warn } else { c.dim };
+        ui.p.circle(r.x + 3.0, r.cy(), 4.0, col);
+        r.cut_left(14.0);
+        let at = st.clock(minutes(st.now + left));
+        let when = if left > 0 { format!("{at} · {} {}", label("in", "còn"), smooth_core::i18n::span(left)) } else { at };
+        let w = ui.p.measure(&when, 12.5, 600) + 6.0;
+        ui.right(&when, r.cut_right(w), 12.5, 600, if left <= 3600 { c.warn } else { c.text });
+        ui.text(&n.title, r, 12.5, 600, c.text);
+    }
+
     // 2. Two-column PnL cards matching Network cards.
     let cols = a.cut_top(58.0).columns(2, 10.0);
     a.cut_top(10.0);
@@ -691,7 +726,8 @@ fn trading(ui: &mut Ui, mut a: Rect) {
     let (sl_lbl, sl_right, sl_col) = if t.open_count > 0 && t.missing_sl {
         ("THIẾU SL!".to_string(), "100%".to_string(), c.bad)
     } else if t.open_count > 0 && t.open_risk_usd > 0.0 {
-        let lbl = if priv_mode { label("SL risk", "Rủi ro SL").to_string() } else { format!("SL -{} · Eq {}", fmt_usd_compact(t.open_risk_usd), fmt_usd_compact(t.equity)) };
+        let lbl =
+            if priv_mode { label("SL risk", "Rủi ro SL").to_string() } else { format!("SL -{} / {} {}", fmt_usd_compact(t.open_risk_usd), label("balance", "số dư"), fmt_usd_compact(t.balance)) };
         (lbl, percent(sl_ratio), load_color(&c, sl_ratio))
     } else if t.open_count > 0 {
         let lbl = if priv_mode { label("SL locked", "SL khóa lãi").to_string() } else { format!("{} +{}", label("SL locked", "SL khóa"), fmt_usd_compact(t.locked_profit_usd)) };
