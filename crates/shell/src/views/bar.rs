@@ -215,6 +215,31 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                 }
         }),
         Island::Network => format!("{} {}{}{} {}", tr("Download"), speed(&st.cfg.bar, s.down), comma(), tr("Upload"), speed(&st.cfg.bar, s.up)),
+        Island::Trading => {
+            use smooth_core::trading::{fmt_pct_signed, fmt_usd_exact, label};
+            let t = &st.trading;
+            if t.updated_epoch <= 0 {
+                format!("MT5 {}", label("Offline", "Mất kết nối"))
+            } else if t.is_stale(utc(st)) {
+                if st.trading_private {
+                    format!("Trading · {}", label("Offline", "Mất kết nối"))
+                } else {
+                    format!("Eq {} · {}", fmt_usd_exact(t.equity, false), label("Offline", "Mất kết nối"))
+                }
+            } else if st.trading_private {
+                format!("Trading · {} ({}) · {} {}", fmt_pct_signed(t.floating, t.balance, 1), t.open_count, tr("Today"), fmt_pct_signed(t.net_pnl, t.balance, 1))
+            } else {
+                format!(
+                    "Eq {} · Bal {} · {} ({}) · {} {}",
+                    fmt_usd_exact(t.equity, false),
+                    fmt_usd_exact(t.balance, false),
+                    fmt_usd_exact(t.floating, true),
+                    t.open_count,
+                    tr("Today"),
+                    fmt_usd_exact(t.net_pnl, true)
+                )
+            }
+        }
         Island::Ai => {
             let all: Vec<_> = on_bar(st)
                 .flat_map(|(p, all)| {
@@ -255,6 +280,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Gpu => w("Graphics card"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
+        Island::Trading => Some(("Trading".into(), Act::Toggle(What::Widget(i)))),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
@@ -743,7 +769,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         _ => {}
     }
-    let form = match i.meter() {
+    let form = match i.meter() || i == Island::Trading {
         true if f.down => Meters::Compact,
         true => st.cfg.bar.meters,
         false => Meters::Full,
@@ -824,6 +850,78 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(4.0);
                 f.sized(&speed(&st.cfg.bar, v), &wide_speed(&st.cfg.bar), 12.5, 400, c.text);
                 f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
+            }
+        }
+        Island::Trading => {
+            use smooth_core::trading::{fmt_pct_signed, fmt_usd_compact, fmt_usd_signed, width_mask};
+            let t = &st.trading;
+            let dollar_icon = |f: &mut Flow, col: Color| {
+                f.add(13.0, |ui, r| ui.center("$", rect(r.x, r.y - 0.5, r.w, r.h), 15.0, 600, col));
+            };
+            if t.updated_epoch <= 0 {
+                dollar_icon(f, c.dim);
+                f.step(5.0);
+                f.text("MT5 --", 12.5, 600, c.dim);
+            } else {
+                let stale = t.is_stale(utc(st));
+                let priv_mode = st.trading_private;
+                let delta = t.change_value();
+                let no_sl = t.open_count > 0 && t.missing_sl;
+                let col = if stale {
+                    c.dim
+                } else if no_sl || delta < -0.5 {
+                    c.bad
+                } else if delta > 0.5 {
+                    c.good
+                } else {
+                    c.dim
+                };
+                let icon_col = if no_sl { c.bad } else { c.dim };
+                let eq = if priv_mode { "•••".to_string() } else { fmt_usd_compact(t.equity) };
+                let eq_mask = if priv_mode { eq.clone() } else { width_mask(&eq) };
+                let pct_chg = fmt_pct_signed(delta, t.balance, 0);
+                if form == Meters::Number {
+                    if priv_mode {
+                        let show = if stale { "•••".to_string() } else { pct_chg };
+                        f.sized(&show, &width_mask(&show), 13.0, 600, if no_sl { c.bad } else { col });
+                    } else {
+                        let eq_col = if no_sl {
+                            c.bad
+                        } else if stale {
+                            c.dim
+                        } else {
+                            c.text
+                        };
+                        f.sized(&eq, &eq_mask, 13.0, 600, eq_col);
+                    }
+                } else if form != Meters::Full || f.down {
+                    dollar_icon(f, icon_col);
+                    f.step(5.0);
+                    if priv_mode {
+                        let show = if stale { "•••".to_string() } else { pct_chg };
+                        f.sized(&show, &width_mask(&show), 13.0, 600, if no_sl { c.bad } else { col });
+                    } else {
+                        f.sized(&eq, &eq_mask, 13.0, 600, if stale { c.dim } else { c.text });
+                    }
+                } else {
+                    dollar_icon(f, icon_col);
+                    f.gap(6.0);
+                    f.sized(&eq, &eq_mask, 13.0, 600, if stale { c.dim } else { c.text });
+                    f.gap(6.0);
+                    let chg = if no_sl {
+                        "NO SL".to_string()
+                    } else if priv_mode {
+                        pct_chg
+                    } else {
+                        fmt_usd_signed(delta)
+                    };
+                    f.sized(&chg, &width_mask(&chg), 12.5, 600, col);
+                    f.gap(8.0);
+                    let pts = t.sparkline(30);
+                    f.add(36.0, |ui, r| {
+                        ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &pts, 1.6, col, true);
+                    });
+                }
             }
         }
         Island::Ai => {

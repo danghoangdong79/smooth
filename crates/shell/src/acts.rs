@@ -758,6 +758,23 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
+            Act::ToggleTradingPrivacy => {
+                self.st.trading_private ^= true;
+                self.dirty |= topic::TRADING;
+            }
+            Act::OpenMt5 => {
+                const MT5_EXE: &str = r"C:\Program Files\MetaTrader 5\terminal64.exe";
+                if let Some(hwnd) = self.st.wins.iter().find(|w| w.exe.eq_ignore_ascii_case(MT5_EXE)).map(|w| w.hwnd) {
+                    self.close(false);
+                    wins::activate(hwnd);
+                } else {
+                    self.expect();
+                    self.close(false);
+                    util::thread("open mt5", move || {
+                        util::run(MT5_EXE, "", false);
+                    });
+                }
+            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();

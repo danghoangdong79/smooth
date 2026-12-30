@@ -144,6 +144,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-trading-private" => {
+            st.trading_private = true;
+            return Some(vec![]);
+        }
+        "widget-trading-private" => {
+            st.trading_private = true;
+            What::Widget(Island::Trading)
+        }
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
             return Some(vec![]);
@@ -943,7 +951,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
+    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Trading, Island::Apps, Island::Ai, Island::Disk];
     cfg.bar.right = vec![Island::ShowDesktop];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
@@ -1190,6 +1198,32 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     ];
     st.found = crate::jobs::Found { t3: Some(2), claude: true, copilot: true, opencode: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
+    st.trading = smooth_core::trading::TradingSnapshot {
+        source: "mt5".into(),
+        date_vn: "2026-12-30".into(),
+        updated_epoch: utc,
+        balance: 470.39,
+        equity: 535.07,
+        floating: 64.68,
+        net_pnl: -104.19,
+        trades: 2,
+        wins: 1,
+        losses: 1,
+        losing_streak: 1,
+        daily_loss_cap: 400.0,
+        open_count: 3,
+        open_risk_usd: 496.54,
+        locked_profit_usd: 0.0,
+        missing_sl: false,
+        xau_adr: smooth_core::trading::SymbolAdr { range: 42.4, adr: 57.1, pct: 74.3, closed: false },
+        btc_adr: smooth_core::trading::SymbolAdr { range: 1305.5, adr: 1599.5, pct: 81.6, closed: false },
+        positions: vec![
+            smooth_core::trading::TradingPosition { symbol: "XAUUSD".into(), side: "SELL".into(), volume: 0.05, sl: 3589.32, profit: 73.53, ..Default::default() },
+            smooth_core::trading::TradingPosition { symbol: "BTCUSD".into(), side: "SELL".into(), volume: 0.20, sl: 49289.26, profit: -5.40, ..Default::default() },
+            smooth_core::trading::TradingPosition { symbol: "XAUUSD".into(), side: "SELL".into(), volume: 0.10, sl: 3580.92, profit: -3.45, ..Default::default() },
+        ],
+        history: (0..40).map(|i| 470.0 + i as f64 * 1.4 + ((i as f64 * 0.45).sin() * 14.0)).collect(),
+    };
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {
             st.screen.add(day.add(-d), a, 900 * (5 - i as i64) + d * 700);

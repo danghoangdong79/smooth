@@ -834,6 +834,9 @@ impl App {
                         self.act(act, at);
                     }
                     Button::Middle => match spot.act {
+                        Act::Toggle(What::Widget(Island::Trading)) if slot == Slot::Bar(Island::Trading) => {
+                            self.act(Act::ToggleTradingPrivacy, at);
+                        }
                         Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
                         Act::One(_, w) if self.st.cfg.bar.middle_click_closes => self.act(Act::CloseWindow(w), at),
                         Act::App(id) | Act::One(id, _) => self.act(Act::NewWindow(id), at),

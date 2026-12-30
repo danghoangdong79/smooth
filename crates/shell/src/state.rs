@@ -397,6 +397,8 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    ToggleTradingPrivacy,
+    OpenMt5,
     Quit,
     RestartExplorer,
 }
@@ -733,6 +735,8 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
+    pub trading: smooth_core::trading::TradingSnapshot,
+    pub trading_private: bool,
     pub update: Update,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
@@ -934,6 +938,8 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
+            trading: Default::default(),
+            trading_private: false,
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),

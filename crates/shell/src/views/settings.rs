@@ -323,6 +323,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Gpu => tr("Graphics card"),
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
+        Island::Trading => "Trading",
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),

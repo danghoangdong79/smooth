@@ -120,6 +120,7 @@ pub enum Tick {
     Weather,
     Calendars,
     Github,
+    Trading,
     Limits,
     Agents,
     /// Has somebody else changed the settings file?
@@ -285,6 +286,7 @@ pub struct App {
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
+    trading_alerts: smooth_core::trading::TradingAlertTracker,
     /// The files with limits of one's own.
     sources: Vec<(String, Option<os::files::Watch>)>,
     agents: [AgentsOf; Maker::ALL.len()],
@@ -495,6 +497,7 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
+            trading_alerts: Default::default(),
             sources: vec![],
             agents: Default::default(),
             unanswered: None,
@@ -591,13 +594,14 @@ impl App {
         let link = a.link.clone();
         // To the very end.
         std::mem::forget(os::files::watch(&util::data_dir(), move || link.send(Msg::DataChanged)));
+        std::mem::forget(jobs::watch_trading(&a.link));
         a.watch_sources();
         a.refresh_apps();
         os::wallpaper::watch(a.link.post(|()| Msg::DesktopChanged));
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Trading, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.look_at_keyboard();
@@ -1103,6 +1107,10 @@ impl App {
                     let minutes = if self.st.cfg.bar.zone(Island::Github).is_some() { 15 } else { 60 };
                     self.after(Tick::Github, minutes * 60_000);
                 }
+            }
+            Tick::Trading => {
+                jobs::trading(&self.link);
+                self.after(Tick::Trading, 15_000);
             }
             Tick::Limits => {
                 let by = match self.panel() {
@@ -1889,6 +1897,14 @@ impl App {
             }
             // Not at once, as many write in pieces.
             Msg::MoreLimits => self.after(Tick::Limits, 1000),
+            Msg::TradingChanged => self.after(Tick::Trading, 40),
+            Msg::Trading(t) => {
+                if st.trading != t {
+                    st.trading = t;
+                    self.dirty |= topic::TRADING;
+                }
+                self.check_trading_alerts();
+            }
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
                 if st.update.busy() {
@@ -2827,6 +2843,7 @@ impl App {
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Trading) => self.later(Tick::Trading, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -3254,6 +3271,15 @@ impl App {
             }
         }
     }
+    fn check_trading_alerts(&mut self) {
+        let now_utc = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let alerts = self.trading_alerts.check(&self.st.trading, now_utc, self.st.trading_private);
+        if !self.quiet() {
+            if let Some(first) = alerts.first() {
+                self.say(&first.title, &first.body);
+            }
+        }
+    }
     /// Say when a limit is nearly used up, and when it is back.
     fn limits(&mut self) {
         let now = util::now();
@@ -3587,6 +3613,9 @@ impl App {
         if was.ai != now.ai {
             self.watch_sources();
             self.after(Tick::Limits, 0);
+        }
+        if was.bar != now.bar && now.bar.zone(Island::Trading).is_some() {
+            self.later(Tick::Trading, 0);
         }
         if now.general.updates && !was.general.updates {
             self.look_for_update();

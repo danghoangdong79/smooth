@@ -110,6 +110,8 @@ pub enum Msg {
     Here(u64, Option<(f64, f64)>),
     Events(u64, Vec<Event>),
     Github(u64, Vec<(Date, u8, u32)>),
+    Trading(smooth_core::trading::TradingSnapshot),
+    TradingChanged,
     Limits(Vec<Plan>, Found),
     /// One of the programs has answered, or a file with limits was written.
     MoreLimits,
@@ -653,6 +655,38 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     }
     // A slow custom source may have kept this worker alive across an account switch.
     (since() == codex_since).then(|| (usage::in_order(usage::merge(all)), found))
+}
+/// Where `smooth_trading_feed.py` writes live MT5 trading telemetry.
+pub fn trading_file() -> PathBuf {
+    data_dir().join("dahodo-trading.json")
+}
+pub fn trading(link: &Link) {
+    let link = link.clone();
+    thread("trading", move || {
+        let path = trading_file();
+        for _ in 0..3 {
+            if let Ok(t) = std::fs::read_to_string(&path) {
+                if let Some(snap) = smooth_core::trading::TradingSnapshot::parse(&t) {
+                    link.send(Msg::Trading(snap));
+                }
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    });
+}
+/// Watches `dahodo-trading.json` in `data_dir()` and triggers instant real-time updates on every atomic write.
+pub fn watch_trading(link: &Link) -> Option<os::files::Watch> {
+    let (link, path) = (link.clone(), trading_file());
+    let dir = path.parent()?.to_path_buf();
+    let stamp = |p: &Path| p.metadata().ok().map(|m| (m.modified().ok(), m.len()));
+    let mut last = stamp(&path);
+    os::files::watch(&dir, move || {
+        let now = stamp(&path);
+        if now.is_some() && now != std::mem::replace(&mut last, now) {
+            link.send(Msg::TradingChanged);
+        }
+    })
 }
 /// Tells when a file with limits of one's own changes, for as long as the answer is kept. Others may be written all the time next to it.
 pub fn watch_source(link: &Link, path: &str) -> Option<os::files::Watch> {
